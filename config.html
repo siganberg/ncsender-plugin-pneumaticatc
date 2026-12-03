@@ -3170,10 +3170,12 @@
     // Air-pressure sensor input (-1 / missing = no sensor = blank field).
     var savedPres = initialConfig.pressureInput;
     setPressurePin((typeof savedPres === 'number' && savedPres >= 0) ? savedPres : '');
-    var savedDrawbar = initialConfig.drawbarInput;
-    setPinValue('pa-adv-input-drawbar', (typeof savedDrawbar === 'number' && savedDrawbar >= 0) ? savedDrawbar : '');
-    var savedToolSense = initialConfig.toolSensorInput;
-    setPinValue('pa-adv-input-toolsense', (typeof savedToolSense === 'number' && savedToolSense >= 0) ? savedToolSense : '');
+    // A saved pin is an aux input number or a Wireless I/O input ("bridge:<n>").
+    var savedPin = function(v) {
+      return ((typeof v === 'number' && v >= 0) || bridgeInputLabel(v)) ? v : '';
+    };
+    setPinValue('pa-adv-input-drawbar', savedPin(initialConfig.drawbarInput));
+    setPinValue('pa-adv-input-toolsense', savedPin(initialConfig.toolSensorInput));
     $('pa-adv-taper-blow').checked = !!initialConfig.taperBlow;
     $('pa-adv-quick-release').checked = !!initialConfig.quickRelease;
     $('pa-adv-quick-release-sec').value = String(initialConfig.quickReleaseSec || 1);
