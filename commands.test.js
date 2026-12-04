@@ -2712,6 +2712,39 @@ describe('Sienci profile turns the Sienci keepout off around rack moves', () => 
   });
 });
 
+describe('Sienci profile clears the Sienci macros from the startup lines', () => {
+  const apply = (settings, lines, state = {}) => {
+    const sent = [];
+    globalThis.pluginContext = {
+      getServerState: () => ({ connected: true, machineStatus: 'Idle', jobStatus: null, ...state }),
+      sendCommand: (command, _display, callback) => {
+        sent.push(command);
+        if (callback) callback({ ok: true, lines });
+      },
+    };
+    try { onSettingsApplied(settings); } finally { delete globalThis.pluginContext; }
+    return sent;
+  };
+  const stock = ['$N0=G65P200', '$N1=G65P100'];
+
+  test('both lines, also in alarm before the first homing', () => {
+    assert.deepEqual(apply({ atcProfile: 'sienci' }, stock), ['$N', '$N0=', '$N1=']);
+    assert.deepEqual(apply({ atcProfile: 'sienci' }, stock, { machineStatus: 'Alarm' }), ['$N', '$N0=', '$N1=']);
+  });
+
+  test("the user's own startup lines stay", () => {
+    assert.deepEqual(apply({ atcProfile: 'sienci' }, ['$N0=G54', '$N1=']), ['$N']);
+    assert.deepEqual(apply({ atcProfile: 'sienci' }, ['$N0=G65P200', '$N1=G54']), ['$N', '$N0=']);
+  });
+
+  test('nothing for other profiles, or while a job runs', () => {
+    assert.deepEqual(apply({ atcProfile: 'custom' }, stock), []);
+    assert.deepEqual(apply({}, stock), []);
+    assert.deepEqual(apply({ atcProfile: 'sienci' }, stock, { jobStatus: 'running' }), []);
+    assert.deepEqual(apply({ atcProfile: 'sienci' }, stock, { machineStatus: 'Run' }), []);
+  });
+});
+
 describe('Sienci profile clamps a pickup at Load Z', () => {
   // Sienci's TC.macro clamps at Load Z. Clamping 1 mm higher missed the pull
   // stud on a Sienci kit: the tool sensor read empty and the holder came up

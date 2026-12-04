@@ -3217,9 +3217,42 @@ function bridgeRoleLines(settings) {
   return lines;
 }
 
+// Sienci's controller runs its own ATC macros as startup lines ($N0=G65P200,
+// $N1=G65P100) after every reset and homing. P200 replaces the loaded tool's
+// length with the one in the controller's tool table, which ncSender doesn't
+// use, so a Z0 set after that is wrong for the next tools. This plugin doesn't
+// need those macros: with the Sienci profile the two lines are cleared. Any
+// other startup line is the user's and stays.
+function sienciStartupLinesToClear(lines) {
+  const found = [];
+  for (const line of lines) {
+    const m = /^\$N(\d)=G65P(100|200)$/.exec(String(line).replace(/\s+/g, '').toUpperCase());
+    if (m) found.push(`$N${m[1]}=`);
+  }
+  return found;
+}
+
+function clearSienciStartupLines(host, settings) {
+  if (settings.atcProfile !== 'sienci') return;
+  if (typeof host.sendCommand !== 'function' || typeof host.getServerState !== 'function') return;
+  const ready = () => {
+    const state = host.getServerState();
+    return !!state && state.connected && /^(idle|alarm)/i.test(state.machineStatus || '')
+      && state.jobStatus !== 'running' && state.jobStatus !== 'paused' && !_toolChangeActive;
+  };
+  if (!ready()) return;
+  // An ncSender that can't read replies only sends the $N.
+  host.sendCommand('$N', '$N', (reply) => {
+    if (!reply || !reply.ok || !ready()) return;
+    for (const line of sienciStartupLinesToClear(Array.from(reply.lines || []))) host.sendCommand(line);
+  });
+}
+
 function onSettingsApplied(settings) {
   const host = typeof pluginContext !== 'undefined' ? pluginContext : null;
   if (!host || !settings) return;
+
+  clearSienciStartupLines(host, settings);
 
   // Pro only: Community has no keepout, so no setKeepoutZones.
   if (typeof host.setKeepoutZones === 'function') {
