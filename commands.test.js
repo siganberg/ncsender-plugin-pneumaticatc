@@ -3275,6 +3275,18 @@ describe('quickRelease — manual changes open and close on one click', () => {
     assert.equal(all.filter((l) => /^M6[45] P1$/.test(l)).length, 4);
   });
 
+  test('manual → manual on a host that shows the outgoing tool: the code names both', () => {
+    const all = lines(buildToolChangeProgram(cfg, 5, 6, { x: 0, y: 0, z: 0 }, 0, { x: 0, y: 0 }, { swapPrompt: true }));
+    const after = afterMsg(all, 'MANUAL_QUICK_SWAP_TOOL_5_TO_6');
+    assert.deepEqual(after.filter((l) => l === 'M0').length, 3);
+    assert.ok(!all.some((l) => /MANUAL_QUICK_SWAP_TOOL_6\)/.test(l)));
+    const plain = lines(buildToolChangeProgram({ ...cfg, quickRelease: false }, 5, 6, { x: 0, y: 0, z: 0 }, 0, { x: 0, y: 0 }, { swapPrompt: true }));
+    assert.ok(plain.some((l) => /PLUGIN_PNEUMATICATC:MANUAL_SWAP_TOOL_5_TO_6\)/.test(l)));
+    // rack → manual and manual → rack are not swaps: their codes are unchanged
+    const mixed = lines(buildToolChangeProgram(cfg, 5, 2, { x: 0, y: 0, z: 0 }, 0, { x: 0, y: 0 }, { swapPrompt: true }));
+    assert.ok(!mixed.some((l) => /_TO_/.test(l)));
+  });
+
   test('manual → manual: Release catches the old bit, Release & Clamp takes the new one', () => {
     const all = lines(buildToolChangeProgram(cfg, 5, 6, { x: 0, y: 0, z: 0 }, 0, { x: 0, y: 0 }));
     const after = afterMsg(all, 'MANUAL_QUICK_SWAP_TOOL_6');

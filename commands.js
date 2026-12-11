@@ -2235,7 +2235,10 @@ function buildProbeLoad(settings, entrance, tlsRoutine, drawbarAlreadyReleased) 
   `.trim();
 }
 
-function buildManualSwap(settings, toolNumber, tlsRoutine, from = { x: 0, y: 0 }) {
+// outgoing: the tool coming out, named in the prompt's code (<from>_TO_<to>)
+// on a host that can show it. 0 keeps the code an older host knows.
+function buildManualSwap(settings, toolNumber, tlsRoutine, from = { x: 0, y: 0 }, outgoing = 0) {
+  const tools = outgoing ? `${idOf(outgoing)}_TO_${idOf(toolNumber)}` : `${idOf(toolNumber)}`;
   // Manual → Manual: one physical park, one dialog. Buttons Release
   // (aux OFF, opens drawbar) → user swaps bits → Clamp (aux ON, closes
   // drawbar) → Continue advances past the final M0 to M61 + TLS.
@@ -2245,7 +2248,7 @@ function buildManualSwap(settings, toolNumber, tlsRoutine, from = { x: 0, y: 0 }
     return `
     ${manualRoute(from, settings)}
     G4 P0
-    (MSG, PLUGIN_PNEUMATICATC:MANUAL_QUICK_SWAP_TOOL_${idOf(toolNumber)})
+    (MSG, PLUGIN_PNEUMATICATC:MANUAL_QUICK_SWAP_TOOL_${tools})
     M0
     ${quickPulse(settings)}
     M0
@@ -2258,7 +2261,7 @@ function buildManualSwap(settings, toolNumber, tlsRoutine, from = { x: 0, y: 0 }
   return `
     ${manualRoute(from, settings)}
     G4 P0
-    (MSG, PLUGIN_PNEUMATICATC:MANUAL_SWAP_TOOL_${idOf(toolNumber)})
+    (MSG, PLUGIN_PNEUMATICATC:MANUAL_SWAP_TOOL_${tools})
     M0
     ${auxLineFor(settings, 'unclamp')}
     M0
@@ -2469,7 +2472,8 @@ function buildToolChangeProgram(settings, currentTool, toolNumber, toolOffsets =
   const loadFrom = sourceIsProbe ? holderUnloadRestXY : (isManualTool(currentTool) ? settings.manualTool : swapFrom);
   let loadSection;
   if (isManualToManual) {
-    loadSection = buildManualSwap(settings, toolNumber, tlsRoutine, swapFrom);
+    loadSection = buildManualSwap(settings, toolNumber, tlsRoutine, swapFrom,
+      (options.swapPrompt ?? _hostSwapPrompt) === true ? currentTool : 0);
   } else if (targetIsProbe) {
     // Entrance to the holder approach: leave the rack properly when
     // chained after a rack unload, otherwise route from wherever we are
@@ -2897,6 +2901,9 @@ function handleM6Command(commands, context, settings) {
 // prefix on G53 rack routing. Defaults to non-pro when the marker is
 // missing so an older core without this field falls back safely.
 let _coreEdition = 'unknown';
+// The host can show the outgoing tool of a manual swap (codes ending
+// <from>_TO_<to>). An older host cannot resolve such a code.
+let _hostSwapPrompt = false;
 
 // Reject an aux-ON (M64) command that would release the pneumatic collet
 // while the spindle is spinning. Aux-OFF (M65) is fail-safe clamp so it
@@ -3292,6 +3299,7 @@ function onToolChangeEnd(event, settings) {
 
 function onBeforeCommand(commands, context, settings) {
   _coreEdition = (context && typeof context.edition === 'string') ? context.edition : 'unknown';
+  _hostSwapPrompt = !!(context && context.host && context.host.manualSwapPrompt === true);
   if (context && context.safeZHeight !== undefined) {
     settings.zSafe = context.safeZHeight;
   }
