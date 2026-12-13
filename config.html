@@ -1020,9 +1020,12 @@
   .pa-modal-card.pa-modal-wide {
     display: flex;
     flex-direction: column;
-    width: min(760px, 94vw);
+    /* Sized against the plugin dialog it sits in, not the screen: the
+       dialog is smaller than the viewport, so vh/vw let the card overflow
+       it and get cut off top and bottom. */
+    width: min(760px, calc(100% - 32px));
     max-width: none;
-    max-height: 88vh;
+    max-height: calc(100% - 32px);
     padding: 26px 30px 24px;
     box-sizing: border-box;
   }
@@ -1069,6 +1072,7 @@
   .pa-mt-row__name { color: var(--color-text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .pa-mt-row__val { font-family: 'JetBrains Mono', monospace; font-size: 0.85rem; color: var(--color-text-secondary); white-space: nowrap; }
   .pa-mt-row__val .pa-mt-new { color: var(--color-text-primary); font-weight: 600; }
+  .pa-mt-row__val .pa-mt-diff { margin-left: 6px; }
   .pa-mt-row__status {
     font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.06em;
     color: var(--color-text-secondary); min-width: 84px; text-align: right; white-space: nowrap;
@@ -3942,15 +3946,18 @@
   function mtRow(t, mode) {
     var row = document.createElement('div');
     row.className = 'pa-mt-row' + (t.status && t.status !== 'pending' ? ' pa-mt-' + t.status : '');
-    // Slot N holds tool N in this plugin, so the slot is the tool number.
-    var slot = document.createElement('span'); slot.className = 'pa-mt-row__slot'; slot.textContent = 'Slot ' + t.toolNumber;
-    var tool = document.createElement('span'); tool.className = 'pa-mt-row__tool'; tool.textContent = 'T' + t.toolNumber;
+    // The library's toolNumber is the rack slot; the T number is the Tool ID,
+    // which need not match the slot.
+    var slot = document.createElement('span'); slot.className = 'pa-mt-row__slot'; slot.textContent = 'Slot ' + t.slot;
+    var tool = document.createElement('span'); tool.className = 'pa-mt-row__tool'; tool.textContent = 'T' + t.toolId;
     var main = document.createElement('span'); main.className = 'pa-mt-row__main';
-    var name = document.createElement('span'); name.className = 'pa-mt-row__name'; name.textContent = t.name || ('Tool ' + t.toolNumber);
+    var name = document.createElement('span'); name.className = 'pa-mt-row__name'; name.textContent = t.name || ('Tool ' + t.toolId);
     var val = document.createElement('span'); val.className = 'pa-mt-row__val';
     var hasOld = Math.abs(t.oldTlo) > 0.0001;
     if (t.status === 'done') {
-      val.innerHTML = 'Length ' + (hasOld ? mtFmt(t.oldTlo) : '—') + ' → <span class="pa-mt-new">' + mtFmt(t.newTlo) + '</span>';
+      var diff = (hasOld && Number.isFinite(t.newTlo)) ? t.newTlo - t.oldTlo : null;
+      var diffTxt = diff === null ? '' : ' <span class="pa-mt-diff">(' + (Math.abs(diff) < 0.0005 ? 'no change' : (diff > 0 ? '+' : '−') + Math.abs(diff).toFixed(3)) + ')</span>';
+      val.innerHTML = 'Length ' + (hasOld ? mtFmt(t.oldTlo) : '—') + ' → <span class="pa-mt-new">' + mtFmt(t.newTlo) + '</span>' + diffTxt;
     } else {
       val.textContent = 'Length ' + (hasOld ? mtFmt(t.oldTlo) : (mode === 'confirm' ? 'not set' : '—'));
     }
@@ -3996,7 +4003,10 @@
       return typeof t.toolNumber === 'number' && t.toolNumber >= 1 && t.toolNumber <= slots;
     }).sort(function(a, b) { return a.toolNumber - b.toolNumber; }).map(function(t) {
       return {
-        id: t.id, toolNumber: t.toolNumber, name: t.name || '',
+        id: t.id, slot: t.toolNumber, name: t.name || '',
+        // Tool ID is what M6 / $MEASURE_TLO take. An older ncSender has no
+        // Tool ID; there the slot is the T number.
+        toolId: (typeof t.toolId === 'number' && t.toolId > 0) ? t.toolId : t.toolNumber,
         oldTlo: (t.offsets && Number.isFinite(t.offsets.tlo)) ? t.offsets.tlo : 0,
         newTlo: null, status: 'pending', error: null
       };
@@ -4025,8 +4035,8 @@
     if (isDirty) problems.push('Save your settings first — the measurement runs with the saved settings.');
     if (!lastMachine.homed) problems.push('Home the machine first.');
     if (lastMachine.status !== 'Idle') problems.push('The machine must be idle (it is ' + lastMachine.status + ').');
-    var slots = parseInt(($('pa-slots') || {}).value, 10) || initialConfig.slots || 0;
-    if (lastMachine.tool > slots) problems.push('T' + lastMachine.tool + ' is in the spindle and has no rack slot; it will be unloaded at the manual station first (a dialog will guide you).');
+    var inRack = plan.some(function(t) { return t.toolId === lastMachine.tool; });
+    if (lastMachine.tool > 0 && !inRack) problems.push('T' + lastMachine.tool + ' is in the spindle and has no rack slot; it will be unloaded at the manual station first (a dialog will guide you).');
     var blocking = problems.filter(function(p) { return !/manual station/.test(p); });
     warn.textContent = problems.join(' ');
     start.disabled = blocking.length > 0;
@@ -4060,7 +4070,7 @@
     $('pa-mt-progress-text').textContent =
       phase === 'unload' ? 'All tools measured. Putting the last tool away and returning to the start position.'
       : phase === 'stopping' ? 'Stopping… feed hold, then a soft reset.'
-      : active ? 'Measuring T' + active.toolNumber + (active.name ? ' — ' + active.name : '') + '. Loading it, probing on the tool setter, saving the length.'
+      : active ? 'Measuring T' + active.toolId + (active.name ? ' — ' + active.name : '') + '. Loading it, probing on the tool setter, saving the length.'
       : 'Starting…';
     $('pa-mt-progress-count').textContent = done + ' of ' + total + ' measured';
     var elapsed = Math.round((Date.now() - mt.startedAt) / 1000);
@@ -4114,7 +4124,7 @@
       mt.lastTlo = null;
       mt.stepStart = Date.now();
       mtUpdateProgress(plan, 'run');
-      var res = await mtSend('$MEASURE_TLO T' + t.toolNumber);
+      var res = await mtSend('$MEASURE_TLO T' + t.toolId);
       if (mt.cancelled) { t.status = 'cancelled'; break; }
       if (!mtOk(res)) { t.status = 'failed'; t.error = mtErr(res); mt.failed = t.error; break; }
       t.status = 'done';

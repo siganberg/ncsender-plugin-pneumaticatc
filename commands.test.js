@@ -2979,10 +2979,10 @@ describe('Wireless I/O sensor inputs', () => {
 
 
 // Abort at a drawbar or tool-sensor prompt: ncSender resumes the M0, runs
-// only the (GATE_ABORT)…(GATE_END) lines, then soft-resets. They leave the
-// rack the normal way and end where the change started, so the spindle is
-// never left parked in the rack.
-describe('Abort at a drawbar or tool-sensor prompt returns to origin', () => {
+// only the (GATE_ABORT)…(GATE_END) lines, then soft-resets. They retract to
+// safe Z and stop: the checks fail with the spindle down in the slot, and a
+// sideways move from there drags the holder through a cup.
+describe('Abort at a drawbar or tool-sensor prompt retracts to safe Z', () => {
   const origin = { x: 300, y: 200 };
   const program = (overrides, from = 2) => {
     const settings = buildInitialConfig({
@@ -3002,7 +3002,7 @@ describe('Abort at a drawbar or tool-sensor prompt returns to origin', () => {
   const bridge = { clampAuxOutput: 'bridge:0', drawbarInput: 'bridge:0', toolSensorInput: 'bridge:1' };
 
   for (const rackHolding of ['Cup', 'Fork']) {
-    test(`${rackHolding}: every drawbar / tool-sensor prompt offers an abort that ends at the origin`, () => {
+    test(`${rackHolding}: every drawbar / tool-sensor prompt offers an abort that only retracts`, () => {
       const lines = program({ ...bridge, rackHolding });
       const blocks = abortBlocks(lines);
       // unload: drawbar open; load: drawbar closed + tool present; each
@@ -3010,9 +3010,11 @@ describe('Abort at a drawbar or tool-sensor prompt returns to origin', () => {
       assert.equal(blocks.length, 9);
       assert.equal(lines.filter((l) => l === '(GATE_ABORT_OFFERED)').length, 9);
       for (const b of blocks) {
-        const moves = b.filter((l) => /^G53 G0 X/.test(l));
-        assert.equal(moves[moves.length - 1], 'G53 G0 X300 Y200', 'ends at the origin');
-        assert.ok(!b.some((l) => /^\$keepout_off/.test(l) && /X300 Y200/.test(l)), 'last leg keeps its keepout check');
+        const moves = b.filter((l) => /^G53 /.test(l));
+        assert.equal(moves[moves.length - 1], 'G53 G0 Z-5', 'ends at safe Z');
+        if (rackHolding === 'Cup') assert.deepEqual(moves, ['G53 G0 Z-5'], 'a cup is left straight up, no XY move');
+        else assert.deepEqual(moves.map((l) => l.slice(0, 8)), ['G53 G1 X', 'G53 G0 Z'], 'a fork is left sideways, then up');
+        assert.ok(!b.some((l) => /^G53 G0 X/.test(l)), 'no rapid travel from inside the slot');
         assert.equal(b[b.length - 1], 'G4 P0', 'motion finished before the reset');
         assert.ok(!b.some((l) => /^G53 G[01] Z-1/.test(l)), 'never goes back down into the rack');
       }
@@ -3023,7 +3025,7 @@ describe('Abort at a drawbar or tool-sensor prompt returns to origin', () => {
     const blocks = abortBlocks(program({ ...bridge, rackHolding: 'Cup' }));
     const [unload, closed, present] = [blocks[0], blocks[3], blocks[6]];
     assert.equal(unload.find((l) => /DONGLE:xio:out/.test(l)), '(DONGLE:xio:out 0 0)');
-    assert.ok(unload.indexOf('(DONGLE:xio:out 0 0)') < unload.findIndex((l) => /^G53 G0 X/.test(l)));
+    assert.ok(unload.indexOf('(DONGLE:xio:out 0 0)') < unload.findIndex((l) => /^G53 G0 Z/.test(l)));
     assert.ok(!closed.some((l) => /DONGLE:xio:out/.test(l)), 'the abort exit adds no output of its own');
     assert.ok(!present.some((l) => /DONGLE:xio:out/.test(l)));
   });

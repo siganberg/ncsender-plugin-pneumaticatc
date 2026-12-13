@@ -1704,17 +1704,18 @@ function sensorGuard(pin, oNum, waitSec, asserted, msgId, { recover = '', retry 
   return inputFor(pin).chain({ oNum, waitSec, asserted, blocks });
 }
 
-// Abort from a rack slot: leave along the slot's normal exit route to where
-// the change started. After a failed release the drawbar is clamped first,
-// so whatever is in the spindle stays held on the way out. The last leg goes
-// through the core's keepout check like every other return.
+// Abort from a rack slot: retract to safe Z and stop there, straight above
+// the slot. No travel: the checks fail with the spindle down in the slot, and
+// any sideways move from there drags the holder through a cup. A fork is left
+// sideways first, as a loaded spindle always leaves it, then up. After a
+// failed release the drawbar is clamped first, so whatever is in the spindle
+// stays held on the way up. `abortTo` only says the caller wants the exit.
 function rackAbortExit(settings, slotPos, abortTo, reclamp) {
   if (!abortTo) return undefined;
-  const route = settings.rackHolding === 'Cup'
-    ? cupExit(slotPos.engaged, abortTo, settings)
-    : rackExit(slotPos.engaged, abortTo, settings);
   const clamp = reclamp ? `${auxLineFor(settings, 'clamp')}\n      G4 P0.5\n      ` : '';
-  return `${clamp}${handFinalLegToCoreCheck(route)}`;
+  const slideOut = settings.rackHolding === 'Cup' ? ''
+    : `G53 G1 X${slotPos.approach.x} Y${slotPos.approach.y} F${slideFeedrate(settings)}\n      `;
+  return `${clamp}${slideOut}G53 G0 Z${settings.zSafe}`;
 }
 
 // expect: 'open' after an unclamp, 'closed' after a clamp. A release that
